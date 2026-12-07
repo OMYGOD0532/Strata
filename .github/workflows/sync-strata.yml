@@ -2,7 +2,7 @@ name: Sync Strata (latest-cuda12) to Aliyun ACR
 
 on:
   schedule:
-    - cron: '0 */4 * * *'   # 每 4 小时触发一次 (UTC)
+    - cron: '0 */6 * * *'   # 每 6 小时触发一次 (UTC)
   workflow_dispatch:        # 支持手动触发
 
 permissions:
@@ -14,8 +14,6 @@ env:
   ACR_NAMESPACE: ${{ secrets.ALIYUN_NAMESPACE }}
   SOURCE_IMAGE: ghcr.io/niko1221/strata:latest-cuda12
   TARGET_IMAGE: ${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/strata:latest-cuda12
-  # 同时推送一个带日期的固定标签，便于版本追溯
-  TARGET_DATED: ${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/strata:latest-cuda12-$(date -u +%Y%m%d)
 
 jobs:
   sync:
@@ -31,6 +29,10 @@ jobs:
       - name: Pull, retag and push
         run: |
           set -euo pipefail
+          
+          # 在 Shell 中直接生成日期，格式如 20261207
+          DATED_TAG="${ACR_REGISTRY}/${ACR_NAMESPACE}/strata:latest-cuda12-$(date -u +%Y%m%d)"
+
           echo "拉取上游镜像: ${SOURCE_IMAGE}"
           docker pull "${SOURCE_IMAGE}"
 
@@ -38,8 +40,8 @@ jobs:
           docker tag "${SOURCE_IMAGE}" "${TARGET_IMAGE}"
           docker push "${TARGET_IMAGE}"
 
-          echo "同时推送带日期的固定标签: ${TARGET_DATED}"
-          docker tag "${SOURCE_IMAGE}" "${TARGET_DATED}"
-          docker push "${TARGET_DATED}"
+          echo "同时推送带日期的固定标签: ${DATED_TAG}"
+          docker tag "${SOURCE_IMAGE}" "${DATED_TAG}"
+          docker push "${DATED_TAG}"
 
           echo "✅ 同步完成"
