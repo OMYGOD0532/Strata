@@ -1,0 +1,45 @@
+name: Sync Strata (latest-cuda12) to Aliyun ACR
+
+on:
+  schedule:
+    - cron: '0 */4 * * *'   # 每 4 小时触发一次 (UTC)
+  workflow_dispatch:        # 支持手动触发
+
+permissions:
+  contents: read
+  packages: read            # 读取 GHCR 包所需
+
+env:
+  ACR_REGISTRY: ${{ secrets.ALIYUN_REGISTRY }}
+  ACR_NAMESPACE: ${{ secrets.ALIYUN_NAMESPACE }}
+  SOURCE_IMAGE: ghcr.io/niko1221/strata:latest-cuda12
+  TARGET_IMAGE: ${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/strata:latest-cuda12
+  # 同时推送一个带日期的固定标签，便于版本追溯
+  TARGET_DATED: ${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/strata:latest-cuda12-$(date -u +%Y%m%d)
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Login to Aliyun ACR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.ALIYUN_REGISTRY }}
+          username: ${{ secrets.ALIYUN_USERNAME }}
+          password: ${{ secrets.ALIYUN_PASSWORD }}
+
+      - name: Pull, retag and push
+        run: |
+          set -euo pipefail
+          echo "拉取上游镜像: ${SOURCE_IMAGE}"
+          docker pull "${SOURCE_IMAGE}"
+
+          echo "推送到阿里云 ACR: ${TARGET_IMAGE}"
+          docker tag "${SOURCE_IMAGE}" "${TARGET_IMAGE}"
+          docker push "${TARGET_IMAGE}"
+
+          echo "同时推送带日期的固定标签: ${TARGET_DATED}"
+          docker tag "${SOURCE_IMAGE}" "${TARGET_DATED}"
+          docker push "${TARGET_DATED}"
+
+          echo "✅ 同步完成"
