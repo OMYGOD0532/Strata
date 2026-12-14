@@ -11,9 +11,8 @@ permissions:
 
 env:
   ACR_REGISTRY: crpi-5ob1x4voffdzv7if.cn-qingdao.personal.cr.aliyuncs.com
-  ACR_NAMESPACE: strata   # 替换为你的 ACR 命名空间
-  # 直接写完整路径，避免在全局 env 块中嵌套引用
-  IMAGE: crpi-5ob1x4voffdzv7if.cn-qingdao.personal.cr.aliyuncs.com/your-namespace/strata
+  # 请将路径中的 strata 替换为你真实的 ACR 命名空间
+  IMAGE: crpi-5ob1x4voffdzv7if.cn-qingdao.personal.cr.aliyuncs.com/strata/strata
 
 jobs:
   resolve:
@@ -21,15 +20,13 @@ jobs:
     outputs:
       release_tag: ${{ steps.latest.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0          # 拉取全部 tag 以便排序
-      - name: Resolve latest release tag
+      - name: Resolve latest release tag from upstream
         id: latest
         run: |
           set -eu
-          LATEST=$(git tag --list 'v*' --sort=-version:refname | head -1)
-          [ -n "$LATEST" ] || { echo "未找到 v* 格式的 release tag"; exit 1; }
+          # 通过 GitHub API 获取原仓库 niko1221/strata 的最新 Release Tag
+          LATEST=$(curl -sL https://api.github.com/repos/niko1221/strata/releases/latest | jq -r .tag_name)
+          [ "$LATEST" != "null" ] && [ -n "$LATEST" ] || { echo "未找到最新 release tag"; exit 1; }
           echo "最新 tag: $LATEST"
           echo "tag=$LATEST" >> "$GITHUB_OUTPUT"
 
@@ -39,9 +36,12 @@ jobs:
     outputs:
       flavors: ${{ steps.list.outputs.flavors }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout upstream repository
+        uses: actions/checkout@v4
         with:
+          repository: niko1221/strata  # 明确指定拉取原仓库
           ref: ${{ needs.resolve.outputs.release_tag }}
+          
       - name: List CUDA12 flavor
         id: list
         env:
@@ -67,8 +67,10 @@ jobs:
       matrix:
         flavor: ${{ fromJSON(needs.plan.outputs.flavors) }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout upstream repository
+        uses: actions/checkout@v4
         with:
+          repository: niko1221/strata  # 明确指定拉取原仓库
           ref: ${{ needs.resolve.outputs.release_tag }}
 
       - name: Free disk space
