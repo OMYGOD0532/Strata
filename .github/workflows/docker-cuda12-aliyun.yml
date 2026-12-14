@@ -11,8 +11,9 @@ permissions:
 
 env:
   ACR_REGISTRY: crpi-5ob1x4voffdzv7if.cn-qingdao.personal.cr.aliyuncs.com
-  ACR_NAMESPACE: strata   # 替换为你的 ACR 命名空间
-  IMAGE: ${{ env.ACR_REGISTRY }}/${{ env.ACR_NAMESPACE }}/strata
+  ACR_NAMESPACE: your-namespace   # 替换为你的 ACR 命名空间
+  # 直接写完整路径，避免在全局 env 块中嵌套引用
+  IMAGE: crpi-5ob1x4voffdzv7if.cn-qingdao.personal.cr.aliyuncs.com/your-namespace/strata
 
 jobs:
   resolve:
