@@ -2,11 +2,12 @@ name: Build Strata GPU Images (V100 / P104-100)
 
 on:
   schedule:
+    # 每天北京时间 04:15 = UTC 20:15（避开整点排队延迟）
     - cron: '15 20 * * *'
   workflow_dispatch:
 
 env:
-  IMAGE_REPO: strata
+  IMAGE_REPO: strata   # 阿里云 CR 命名空间下预先创建的仓库名
 
 concurrency:
   group: build-strata-gpu-images
@@ -38,12 +39,25 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      # 补丁 1：确保 engine/ 源码进入构建上下文
       - name: Patch .dockerignore to include engine sources
         run: |
           IGNORE_FILE="tools/docker/Dockerfile.src.dockerignore"
           if [ -f "$IGNORE_FILE" ]; then
             sed -i 's|^/engine/$|# /engine/ (patched to include engine sources)|' "$IGNORE_FILE"
+            echo "Patched $IGNORE_FILE:"
+            cat "$IGNORE_FILE"
+          else
+            echo "Warning: $IGNORE_FILE not found."
           fi
+
+      # 补丁 2：给 CMake 配置追加 $ORIGIN RPATH，确保打包校验通过
+      - name: Patch Dockerfile.src for $ORIGIN RPATH
+        run: |
+          DOCKERFILE="tools/docker/Dockerfile.src"
+          perl -0pi -e 's/(cmake\s+-S\s+engine\b[^\n]*)/$1 -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON "-DCMAKE_INSTALL_RPATH=\$ORIGIN"/g' "$DOCKERFILE"
+          echo "Patched CMake RPATH lines in $DOCKERFILE:"
+          grep -n "CMAKE_INSTALL_RPATH" "$DOCKERFILE" || true
 
       - name: Log in to Docker Hub (for nvidia/cuda base image)
         uses: docker/login-action@v3
@@ -52,7 +66,6 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      # 使用重试机制登录阿里云 ACR
       - name: Login to Aliyun ACR with retry
         uses: nick-fields/retry@v2
         with:
@@ -61,7 +74,6 @@ jobs:
           command: |
             echo "${{ secrets.ALIYUN_PASSWORD }}" | docker login ${{ secrets.ALIYUN_REGISTRY }} -u ${{ secrets.ALIYUN_USERNAME }} --password-stdin
 
-      # 使用重试机制构建并推送镜像
       - name: Build and push ${{ matrix.name }} image with retry
         uses: nick-fields/retry@v2
         with:
