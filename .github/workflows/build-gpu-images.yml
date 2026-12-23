@@ -7,7 +7,6 @@ on:
 
 env:
   IMAGE_REPO: strata
-  # 全局关闭默认 attestation，避免缓存导出等环节触发 ACR 兼容问题
   BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
 
 concurrency:
@@ -19,6 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      actions: write   # 必需：type=gha 缓存写入需要 actions 权限
 
     strategy:
       fail-fast: false
@@ -103,6 +103,6 @@ jobs:
               --build-arg BUILD_INKLING=0 \
               --build-arg BUILD_HY4=0 \
               --build-arg BUILD_LING32=0 \
-              --cache-from type=registry,ref="${ACR_REGISTRY}/${ACR_NAMESPACE}/${IMAGE_REPO}:buildcache-${TAG_SUFFIX}" \
-              --cache-to type=registry,ref="${ACR_REGISTRY}/${ACR_NAMESPACE}/${IMAGE_REPO}:buildcache-${TAG_SUFFIX},mode=max" \
+              --cache-from type=gha,scope=${TAG_SUFFIX} \
+              --cache-to type=gha,mode=max,scope=${TAG_SUFFIX} \
               .
