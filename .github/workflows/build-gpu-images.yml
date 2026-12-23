@@ -66,29 +66,46 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      # 阿里云 ACR 登录重试：补上 timeout_minutes，密码通过 env 传入更安全
       - name: Login to Aliyun ACR with retry
         uses: nick-fields/retry@v2
+        env:
+          ACR_REGISTRY: ${{ secrets.ALIYUN_REGISTRY }}
+          ACR_USERNAME: ${{ secrets.ALIYUN_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ALIYUN_PASSWORD }}
         with:
+          timeout_minutes: 5
           max_attempts: 3
           retry_wait_seconds: 15
           command: |
-            echo "${{ secrets.ALIYUN_PASSWORD }}" | docker login ${{ secrets.ALIYUN_REGISTRY }} -u ${{ secrets.ALIYUN_USERNAME }} --password-stdin
+            set -e
+            printf '%s' "$ACR_PASSWORD" | docker login "$ACR_REGISTRY" -u "$ACR_USERNAME" --password-stdin
 
+      # 构建并推送重试：CUDA 构建耗时长，timeout 给足
       - name: Build and push ${{ matrix.name }} image with retry
         uses: nick-fields/retry@v2
+        env:
+          ACR_REGISTRY: ${{ secrets.ALIYUN_REGISTRY }}
+          ACR_NAMESPACE: ${{ secrets.ALIYUN_NAMESPACE }}
+          IMAGE_REPO: ${{ env.IMAGE_REPO }}
+          TAG_SUFFIX: ${{ matrix.tag_suffix }}
+          CUDA_ARCH: ${{ matrix.cuda_arch }}
+          COMMIT_SHA: ${{ github.sha }}
         with:
+          timeout_minutes: 90
           max_attempts: 3
           retry_wait_seconds: 30
           command: |
+            set -e
             docker buildx build \
               --file tools/docker/Dockerfile.src \
               --push \
-              --tag ${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/${{ env.IMAGE_REPO }}:${{ matrix.tag_suffix }} \
-              --tag ${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/${{ env.IMAGE_REPO }}:${{ matrix.tag_suffix }}-${{ github.sha }} \
-              --build-arg STRATA_COMMIT=${{ github.sha }} \
+              --tag "${ACR_REGISTRY}/${ACR_NAMESPACE}/${IMAGE_REPO}:${TAG_SUFFIX}" \
+              --tag "${ACR_REGISTRY}/${ACR_NAMESPACE}/${IMAGE_REPO}:${TAG_SUFFIX}-${COMMIT_SHA}" \
+              --build-arg STRATA_COMMIT="${COMMIT_SHA}" \
               --build-arg CUDA_IMAGE=nvidia/cuda:12.9.2-devel-ubuntu24.04 \
-              --build-arg CUDA_ARCHITECTURES=${{ matrix.cuda_arch }} \
+              --build-arg CUDA_ARCHITECTURES="${CUDA_ARCH}" \
               --build-arg BUILD_VISION=0 \
-              --cache-from type=registry,ref=${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/${{ env.IMAGE_REPO }}:buildcache-${{ matrix.tag_suffix }} \
-              --cache-to type=registry,ref=${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/${{ env.IMAGE_REPO }}:buildcache-${{ matrix.tag_suffix }},mode=max \
+              --cache-from type=registry,ref="${ACR_REGISTRY}/${ACR_NAMESPACE}/${IMAGE_REPO}:buildcache-${TAG_SUFFIX}" \
+              --cache-to type=registry,ref="${ACR_REGISTRY}/${ACR_NAMESPACE}/${IMAGE_REPO}:buildcache-${TAG_SUFFIX},mode=max" \
               .
