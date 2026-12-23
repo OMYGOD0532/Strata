@@ -7,6 +7,8 @@ on:
 
 env:
   IMAGE_REPO: strata
+  # 全局关闭默认 attestation，避免缓存导出等环节触发 ACR 兼容问题
+  BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
 
 concurrency:
   group: build-strata-gpu-images
@@ -43,25 +45,13 @@ jobs:
           IGNORE_FILE="tools/docker/Dockerfile.src.dockerignore"
           if [ -f "$IGNORE_FILE" ]; then
             sed -i 's|^/engine/$|# /engine/ (patched)|' "$IGNORE_FILE"
-            echo "Patched $IGNORE_FILE:"
-            cat "$IGNORE_FILE"
-          else
-            echo "Warning: $IGNORE_FILE not found."
           fi
 
-      # 修复：保留续行符，在 cmake 行内安全插入 RPATH 参数
       - name: Patch Dockerfile.src for $ORIGIN RPATH (preserve line continuation)
         run: |
           DOCKERFILE="tools/docker/Dockerfile.src"
-          # 在包含 "-S engine" 的 cmake 行中，将 RPATH 参数插入到 -DSTRATA_BUILD_TESTS=OFF 之后
           sed -i '/cmake.*-S engine/ s/ -DSTRATA_BUILD_TESTS=OFF/ -DSTRATA_BUILD_TESTS=OFF -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH=\$ORIGIN/' "$DOCKERFILE"
-          
-          echo "=== Verification: cmake line after patch ==="
-          grep -n -A2 -B1 "CMAKE_INSTALL_RPATH" "$DOCKERFILE" || echo "ERROR: RPATH patch not found!"
-          echo "=== Check for intact line continuation ==="
-          grep -n "cmake.*-S engine" "$DOCKERFILE" | while read -r line; do
-            echo "$line" | grep -q '\\$' && echo "OK: line ends with backslash" || echo "WARNING: backslash missing!"
-          done
+          grep -n "CMAKE_INSTALL_RPATH" "$DOCKERFILE" || true
 
       - name: Log in to Docker Hub (for nvidia/cuda base image)
         uses: docker/login-action@v3
@@ -102,6 +92,8 @@ jobs:
             docker buildx build \
               --file tools/docker/Dockerfile.src \
               --push \
+              --provenance=false \
+              --sbom=false \
               --tag "${ACR_REGISTRY}/${ACR_NAMESPACE}/${IMAGE_REPO}:${TAG_SUFFIX}" \
               --tag "${ACR_REGISTRY}/${ACR_NAMESPACE}/${IMAGE_REPO}:${TAG_SUFFIX}-${COMMIT_SHA}" \
               --build-arg STRATA_COMMIT="${COMMIT_SHA}" \
