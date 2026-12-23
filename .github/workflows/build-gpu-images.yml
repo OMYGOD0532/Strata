@@ -49,16 +49,19 @@ jobs:
             echo "Warning: $IGNORE_FILE not found."
           fi
 
-      # 修复：只修改 engine 的主 cmake configure 行，不触碰任何续行
-      - name: Patch Dockerfile.src for $ORIGIN RPATH (targeted)
+      # 修复：保留续行符，在 cmake 行内安全插入 RPATH 参数
+      - name: Patch Dockerfile.src for $ORIGIN RPATH (preserve line continuation)
         run: |
           DOCKERFILE="tools/docker/Dockerfile.src"
-          # 仅匹配 cmake -G Ninja -S engine 这一行；单行替换，不跨行、不匹配续行
-          perl -0pi -e 's|(cmake\s+-G\s+Ninja\s+-S\s+engine[^\n]*)|$1 -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \x27-DCMAKE_INSTALL_RPATH=\$ORIGIN\x27|' "$DOCKERFILE"
-          echo "Patched CMake configure line:"
-          grep -n "CMAKE_INSTALL_RPATH" "$DOCKERFILE" || true
-          echo "---- Dockerfile around cmake line ----"
-          grep -n -A2 -B1 "cmake -G Ninja" "$DOCKERFILE" || true
+          # 在包含 "-S engine" 的 cmake 行中，将 RPATH 参数插入到 -DSTRATA_BUILD_TESTS=OFF 之后
+          sed -i '/cmake.*-S engine/ s/ -DSTRATA_BUILD_TESTS=OFF/ -DSTRATA_BUILD_TESTS=OFF -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH=\$ORIGIN/' "$DOCKERFILE"
+          
+          echo "=== Verification: cmake line after patch ==="
+          grep -n -A2 -B1 "CMAKE_INSTALL_RPATH" "$DOCKERFILE" || echo "ERROR: RPATH patch not found!"
+          echo "=== Check for intact line continuation ==="
+          grep -n "cmake.*-S engine" "$DOCKERFILE" | while read -r line; do
+            echo "$line" | grep -q '\\$' && echo "OK: line ends with backslash" || echo "WARNING: backslash missing!"
+          done
 
       - name: Log in to Docker Hub (for nvidia/cuda base image)
         uses: docker/login-action@v3
