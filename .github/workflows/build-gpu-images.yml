@@ -2,12 +2,11 @@ name: Build Strata GPU Images (V100 / P104-100)
 
 on:
   schedule:
-    # 每天北京时间 04:15 = UTC 20:15
     - cron: '15 20 * * *'
   workflow_dispatch:
 
 env:
-  IMAGE_REPO: strata   # 阿里云 CR 命名空间下预先创建的仓库名
+  IMAGE_REPO: strata
 
 concurrency:
   group: build-strata-gpu-images
@@ -39,24 +38,12 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # 关键修复：移除 .dockerignore 中的 /engine/ 排除规则，否则引擎源码不会进入构建上下文
       - name: Patch .dockerignore to include engine sources
         run: |
           IGNORE_FILE="tools/docker/Dockerfile.src.dockerignore"
           if [ -f "$IGNORE_FILE" ]; then
             sed -i 's|^/engine/$|# /engine/ (patched to include engine sources)|' "$IGNORE_FILE"
-            echo "Patched $IGNORE_FILE:"
-            cat "$IGNORE_FILE"
-          else
-            echo "Warning: $IGNORE_FILE not found."
           fi
-
-      - name: Log in to Alibaba Cloud Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ secrets.ALIYUN_REGISTRY }}
-          username: ${{ secrets.ALIYUN_USERNAME }}
-          password: ${{ secrets.ALIYUN_PASSWORD }}
 
       - name: Log in to Docker Hub (for nvidia/cuda base image)
         uses: docker/login-action@v3
@@ -65,19 +52,31 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push ${{ matrix.name }} image
-        uses: docker/build-push-action@v6
+      # 使用重试机制登录阿里云 ACR
+      - name: Login to Aliyun ACR with retry
+        uses: nick-fields/retry@v2
         with:
-          context: .
-          file: tools/docker/Dockerfile.src
-          push: true
-          tags: |
-            ${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/${{ env.IMAGE_REPO }}:${{ matrix.tag_suffix }}
-            ${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/${{ env.IMAGE_REPO }}:${{ matrix.tag_suffix }}-${{ github.sha }}
-          build-args: |
-            STRATA_COMMIT=${{ github.sha }}
-            CUDA_IMAGE=nvidia/cuda:12.9.2-devel-ubuntu24.04
-            CUDA_ARCHITECTURES=${{ matrix.cuda_arch }}
-            BUILD_VISION=0
-          cache-from: type=registry,ref=${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/${{ env.IMAGE_REPO }}:buildcache-${{ matrix.tag_suffix }}
-          cache-to: type=registry,ref=${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/${{ env.IMAGE_REPO }}:buildcache-${{ matrix.tag_suffix }},mode=max
+          max_attempts: 3
+          retry_wait_seconds: 15
+          command: |
+            echo "${{ secrets.ALIYUN_PASSWORD }}" | docker login ${{ secrets.ALIYUN_REGISTRY }} -u ${{ secrets.ALIYUN_USERNAME }} --password-stdin
+
+      # 使用重试机制构建并推送镜像
+      - name: Build and push ${{ matrix.name }} image with retry
+        uses: nick-fields/retry@v2
+        with:
+          max_attempts: 3
+          retry_wait_seconds: 30
+          command: |
+            docker buildx build \
+              --file tools/docker/Dockerfile.src \
+              --push \
+              --tag ${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/${{ env.IMAGE_REPO }}:${{ matrix.tag_suffix }} \
+              --tag ${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/${{ env.IMAGE_REPO }}:${{ matrix.tag_suffix }}-${{ github.sha }} \
+              --build-arg STRATA_COMMIT=${{ github.sha }} \
+              --build-arg CUDA_IMAGE=nvidia/cuda:12.9.2-devel-ubuntu24.04 \
+              --build-arg CUDA_ARCHITECTURES=${{ matrix.cuda_arch }} \
+              --build-arg BUILD_VISION=0 \
+              --cache-from type=registry,ref=${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/${{ env.IMAGE_REPO }}:buildcache-${{ matrix.tag_suffix }} \
+              --cache-to type=registry,ref=${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/${{ env.IMAGE_REPO }}:buildcache-${{ matrix.tag_suffix }},mode=max \
+              .
